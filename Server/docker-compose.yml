@@ -32,6 +32,17 @@ services:
       timeout: 10s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - 6379:6379
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
   citrine:
     build:
       context: ../
@@ -97,12 +108,14 @@ services:
       CITRINEOS_maxCallLengthSeconds: 60
       CITRINEOS_maxCachingSeconds: 120
       CITRINEOS_util_cache_memory: 'false'
-      CITRINEOS_util_cache_redis_host: 'host.docker.internal'
+      CITRINEOS_util_cache_redis_host: 'redis'
       CITRINEOS_util_cache_redis_port: 6379
     depends_on:
       ocpp-db:
         condition: service_healthy
       amqp-broker:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
