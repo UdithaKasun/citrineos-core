@@ -96,8 +96,8 @@ services:
       # CITRINEOS Override Configs
       CITRINEOS_maxCallLengthSeconds: 60
       CITRINEOS_maxCachingSeconds: 120
-      CITRINEOS_util_cache_memory: false
-      CITRINEOS_util_cache_redis_host: localhost
+      CITRINEOS_util_cache_memory: 'false'
+      CITRINEOS_util_cache_redis_host: 'localhost'
       CITRINEOS_util_cache_redis_port: 6379
     depends_on:
       ocpp-db:
