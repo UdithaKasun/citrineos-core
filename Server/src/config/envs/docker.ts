@@ -159,7 +159,11 @@ export function createDockerConfig() {
     },
     util: {
       cache: {
-        memory: true,
+        memory: false,
+        redis: {
+          host: 'localhost',
+          port: 6379,
+        },
       },
       messageBroker: {
         amqp: {
@@ -282,8 +286,8 @@ export function createDockerConfig() {
       },
     },
     logLevel: 2, // debug
-    maxCallLengthSeconds: 5,
-    maxCachingSeconds: 10,
+    maxCallLengthSeconds: 60,
+    maxCachingSeconds: 120,
     ocpiServer: {
       host: '0.0.0.0',
       port: 8085,

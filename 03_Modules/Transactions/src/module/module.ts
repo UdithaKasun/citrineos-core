@@ -561,6 +561,32 @@ export class TransactionsModule extends AbstractModule {
             stationId,
             transactionId,
           );
+
+          // Calculate and store total cost for active transactions
+          if (this._sendCostUpdatedOnMeterValue) {
+            const transaction =
+              await this._transactionEventRepository.readTransactionByStationIdAndTransactionId(
+                tenantId,
+                stationId,
+                transactionId.toString(),
+              );
+
+            if (transaction && transaction.isActive && transaction.totalKwh) {
+              const totalCost = await this._costCalculator.calculateTotalCost(
+                tenantId,
+                stationId,
+                transaction.id,
+                transaction.totalKwh,
+              );
+              if (totalCost) {
+                await this._transactionEventRepository.updateTransactionTotalCostById(
+                  tenantId,
+                  totalCost,
+                  transaction.id,
+                );
+              }
+            }
+          }
         }
       } catch (e) {
         this._logger.error(`Failed to process MeterValues.`, e);
@@ -696,14 +722,36 @@ export class TransactionsModule extends AbstractModule {
 
     if (transaction.startTransaction) {
       transaction.totalKwh = (request.meterStop - transaction.startTransaction.meterStart) / 1000; // Convert from Wh to kWh
+      // Calculate timeSpentCharging in seconds
+      const startTime = new Date(transaction.startTransaction.timestamp);
+      const stopTime = new Date(request.timestamp);
+      transaction.timeSpentCharging = Math.floor((stopTime.getTime() - startTime.getTime()) / 1000);
     } else {
       this._logger.warn(
-        `StartTransaction record not found at station ${stationId} for transactionId ${request.transactionId}. 
-        Cannot calculate totalKwh.`,
+        `StartTransaction record not found at station ${stationId} for transactionId ${request.transactionId}.
+        Cannot calculate totalKwh and timeSpentCharging.`,
       );
     }
     transaction.isActive = false;
     transaction.stoppedReason = request.reason;
+    transaction.finishedAt = new Date(request.timestamp);
     await transaction.save();
+
+    // Calculate and store total cost
+    if (transaction.totalKwh) {
+      const totalCost = await this._costCalculator.calculateTotalCost(
+        tenantId,
+        stationId,
+        transaction.id,
+        transaction.totalKwh,
+      );
+      if (totalCost) {
+        await this._transactionEventRepository.updateTransactionTotalCostById(
+          tenantId,
+          totalCost,
+          transaction.id,
+        );
+      }
+    }
   }
 }
