@@ -90,6 +90,12 @@ export class Transaction extends BaseModelWithTenant {
   @Column(DataType.DECIMAL)
   declare totalCost?: number;
 
+  @Column(DataType.DATE)
+  declare startedAt?: Date | null;
+
+  @Column(DataType.DATE)
+  declare finishedAt?: Date | null;
+
   declare customData?: any | null;
 
   static buildTransaction(
@@ -106,6 +112,8 @@ export class Transaction extends BaseModelWithTenant {
     remoteStartId?: number,
     totalCost?: number,
     customData?: object,
+    startedAt?: Date,
+    finishedAt?: Date,
   ) {
     const transaction = new Transaction();
     transaction.id = id;
@@ -121,6 +129,8 @@ export class Transaction extends BaseModelWithTenant {
     transaction.remoteStartId = remoteStartId;
     transaction.totalCost = totalCost;
     transaction.customData = customData;
+    transaction.startedAt = startedAt;
+    transaction.finishedAt = finishedAt;
     return transaction;
   }
 }

@@ -142,23 +142,34 @@ export class SequelizeTransactionEventRepository
       });
 
       if (existingTransaction) {
-        finalTransaction = await existingTransaction.update(
-          {
-            isActive: value.eventType !== OCPP2_0_1.TransactionEventEnumType.Ended,
-            ...value.transactionInfo,
-          },
-          {
-            transaction: sequelizeTransaction,
-          },
-        );
+        const updateData: any = {
+          isActive: value.eventType !== OCPP2_0_1.TransactionEventEnumType.Ended,
+          ...value.transactionInfo,
+        };
+
+        // Set finishedAt timestamp when transaction ends
+        if (value.eventType === OCPP2_0_1.TransactionEventEnumType.Ended) {
+          updateData.finishedAt = new Date(value.timestamp);
+        }
+
+        finalTransaction = await existingTransaction.update(updateData, {
+          transaction: sequelizeTransaction,
+        });
       } else {
-        const newTransaction = Transaction.build({
+        const newTransactionData: any = {
           tenantId,
           stationId,
           isActive: value.eventType !== OCPP2_0_1.TransactionEventEnumType.Ended,
           ...(evse ? { evseDatabaseId: evse.databaseId } : {}),
           ...value.transactionInfo,
-        });
+        };
+
+        // Set startedAt timestamp when transaction starts
+        if (value.eventType === OCPP2_0_1.TransactionEventEnumType.Started) {
+          newTransactionData.startedAt = new Date(value.timestamp);
+        }
+
+        const newTransaction = Transaction.build(newTransactionData);
 
         finalTransaction = await newTransaction.save({ transaction: sequelizeTransaction });
         created = true;
@@ -588,6 +599,7 @@ export class SequelizeTransactionEventRepository
         stationId,
         isActive: true,
         transactionId: transactionId.toString(),
+        startedAt: new Date(request.timestamp),
       });
       newTransaction = await newTransaction.save({ transaction: sequelizeTransaction });
 

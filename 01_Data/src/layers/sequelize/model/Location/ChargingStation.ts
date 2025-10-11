@@ -65,6 +65,9 @@ export class ChargingStation extends BaseModelWithTenant {
   @Column(DataType.STRING(25))
   declare meterSerialNumber?: string | null;
 
+  @Column(DataType.TEXT)
+  declare description?: string | null;
+
   @ForeignKey(() => Location)
   @Column(DataType.INTEGER)
   declare locationId?: number | null;

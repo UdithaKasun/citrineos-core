@@ -3,7 +3,7 @@ import { assert } from '../assertion/assertion';
 /**
  * ISO-4217 currency codes.
  */
-const CURRENCY_CODES = ['USD', 'EUR', 'CAD', 'GBP'] as const;
+const CURRENCY_CODES = ['USD', 'EUR', 'CAD', 'GBP', 'LKR'] as const;
 
 export type CurrencyCode = (typeof CURRENCY_CODES)[number];
 
@@ -51,6 +51,7 @@ export class Currency {
     EUR: new Currency('EUR', 2),
     CAD: new Currency('CAD', 2),
     GBP: new Currency('GBP', 2),
+    LKR: new Currency('LKR', 2),
   };
 
   private readonly _code: CurrencyCode;

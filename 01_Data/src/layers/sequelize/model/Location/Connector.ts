@@ -49,6 +49,24 @@ export class Connector extends BaseModelWithTenant {
   @Column(DataType.STRING)
   declare vendorErrorCode?: string | null;
 
+  @Column(DataType.ENUM('Type1', 'Type2', 'GB/T', 'CHAdeMO', 'CCS1', 'CCS2', 'Tesla'))
+  declare connectorType?: 'Type1' | 'Type2' | 'GB/T' | 'CHAdeMO' | 'CCS1' | 'CCS2' | 'Tesla' | null;
+
+  @Column(DataType.ENUM('AC', 'DC'))
+  declare powerType?: 'AC' | 'DC' | null;
+
+  @Column(DataType.DECIMAL)
+  declare maxPower?: number | null;
+
+  @Column(DataType.DECIMAL)
+  declare maxVoltage?: number | null;
+
+  @Column(DataType.DECIMAL)
+  declare maxAmperage?: number | null;
+
+  @Column(DataType.TEXT)
+  declare description?: string | null;
+
   @BelongsTo(() => ChargingStation)
   declare chargingStation?: ChargingStation;
 }

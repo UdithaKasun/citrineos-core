@@ -46,7 +46,7 @@ export = {
               SELECT 1 FROM pg_type WHERE typname = 'enum_Connectors_errorCode'
             ) THEN
               CREATE TYPE "enum_Connectors_errorCode" AS ENUM (
-                'ConnectorLockFailure', 
+                'ConnectorLockFailure',
                 'EVCommunicationError',
                 'GroundFailure',
                 'HighTemperature',
@@ -63,6 +63,24 @@ export = {
                 'OverVoltage',
                 'WeakSignal'
               );
+            END IF;
+          END$$;
+
+        DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_type WHERE typname = 'enum_Connectors_connectorType'
+            ) THEN
+              CREATE TYPE "enum_Connectors_connectorType" AS ENUM ('Type1', 'Type2', 'GB/T', 'CHAdeMO', 'CCS1', 'CCS2', 'Tesla');
+            END IF;
+          END$$;
+
+        DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_type WHERE typname = 'enum_Connectors_powerType'
+            ) THEN
+              CREATE TYPE "enum_Connectors_powerType" AS ENUM ('AC', 'DC');
             END IF;
           END$$;
           
@@ -263,6 +281,8 @@ export = {
             "stoppedReason"     varchar(255),
             "remoteStartId"     integer,
             "totalCost"         numeric,
+            "startedAt"         timestamp with time zone,
+            "finishedAt"        timestamp with time zone,
             "createdAt"         timestamp with time zone not null,
             "updatedAt"         timestamp with time zone not null,
             unique ("stationId", "transactionId")
@@ -494,6 +514,11 @@ export = {
             info              varchar(255),
             "vendorId"        varchar(255),
             "vendorErrorCode" varchar(255),
+            "connectorType"   "enum_Connectors_connectorType",
+            "powerType"       "enum_Connectors_powerType",
+            "maxPower"        numeric,
+            "maxVoltage"      numeric,
+            "maxAmperage"     numeric,
             "createdAt"       timestamp with time zone not null,
             "updatedAt"       timestamp with time zone not null,
             unique ("stationId", "connectorId")
@@ -1048,6 +1073,8 @@ export = {
         DROP TYPE IF EXISTS "enum_InstalledCertificates_certificateType";
         DROP TYPE IF EXISTS "enum_Connectors_status";
         DROP TYPE IF EXISTS "enum_Connectors_errorCode";
+        DROP TYPE IF EXISTS "enum_Connectors_connectorType";
+        DROP TYPE IF EXISTS "enum_Connectors_powerType";
     `);
   },
 };

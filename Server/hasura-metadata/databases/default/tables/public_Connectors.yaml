@@ -25,6 +25,12 @@ select_permissions:
         - vendorErrorCode
         - vendorId
         - connectorId
+        - connectorType
+        - powerType
+        - maxPower
+        - maxVoltage
+        - maxAmperage
+        - description
         - id
         - tenantId
         - createdAt

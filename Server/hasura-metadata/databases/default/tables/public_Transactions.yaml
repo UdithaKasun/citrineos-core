@@ -70,6 +70,8 @@ select_permissions:
         - tenantId
         - totalCost
         - totalKwh
+        - startedAt
+        - finishedAt
         - createdAt
         - updatedAt
       filter:
