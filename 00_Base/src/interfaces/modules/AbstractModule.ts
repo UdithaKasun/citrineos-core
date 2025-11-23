@@ -167,9 +167,11 @@ export abstract class AbstractModule implements IModule {
    */
 
   async handleMessageApiCallback(message: IMessage<OcppResponse>): Promise<void> {
+    // Fix: Include tenantId in identifier to match how callback URL is stored
+    const identifier = createIdentifier(message.context.tenantId, message.context.stationId);
     const url: string | null = await this._cache.get(
       message.context.correlationId,
-      AbstractModule.CALLBACK_URL_CACHE_PREFIX + message.context.stationId,
+      AbstractModule.CALLBACK_URL_CACHE_PREFIX + identifier,
     );
     if (url) {
       try {

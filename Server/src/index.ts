@@ -570,6 +570,7 @@ export class CitrineOSServer {
       this._repositoryStore.chargingProfileRepository,
       this._repositoryStore.reservationRepository,
       this._repositoryStore.ocppMessageRepository,
+      this._repositoryStore.userChargingSessionsRepository,
       this._certificateAuthorityService,
       [],
       this._idGenerator,

@@ -41,6 +41,12 @@ import { SequelizeChargingStationSequenceRepository } from './ChargingStationSeq
 import { SequelizeChargingProfileRepository } from './ChargingProfile';
 import { SequelizeChangeConfigurationRepository } from './ChangeConfiguration';
 import { SequelizeOCPPMessageRepository, SequelizeTenantRepository } from '..';
+import { SequelizeUserRepository } from './User';
+import { SequelizeUserChargingSessionsRepository } from './UserChargingSessions';
+import { SequelizeUserPaymentTokensRepository } from './UserPaymentTokens';
+import { SequelizeUserWalletsRepository } from './UserWallets';
+import { SequelizeUserWalletTopupsRepository } from './UserWalletTopups';
+import { SequelizeUserWalletTransactionsRepository } from './UserWalletTransactions';
 
 export class RepositoryStore {
   sequelizeInstance: Sequelize;
@@ -63,6 +69,12 @@ export class RepositoryStore {
   transactionEventRepository: ITransactionEventRepository;
   variableMonitoringRepository: IVariableMonitoringRepository;
   tenantRepository: ITenantRepository;
+  userRepository: SequelizeUserRepository;
+  userChargingSessionsRepository: SequelizeUserChargingSessionsRepository;
+  userPaymentTokensRepository: SequelizeUserPaymentTokensRepository;
+  userWalletsRepository: SequelizeUserWalletsRepository;
+  userWalletTopupsRepository: SequelizeUserWalletTopupsRepository;
+  userWalletTransactionsRepository: SequelizeUserWalletTransactionsRepository;
 
   constructor(config: BootstrapConfig, logger: Logger<ILogObj>, sequelizeInstance: Sequelize) {
     this.sequelizeInstance = sequelizeInstance;
@@ -146,5 +158,31 @@ export class RepositoryStore {
       sequelizeInstance,
     );
     this.tenantRepository = new SequelizeTenantRepository(config, logger, sequelizeInstance);
+    this.userRepository = new SequelizeUserRepository(config, logger, sequelizeInstance);
+    this.userChargingSessionsRepository = new SequelizeUserChargingSessionsRepository(
+      config,
+      logger,
+      sequelizeInstance,
+    );
+    this.userPaymentTokensRepository = new SequelizeUserPaymentTokensRepository(
+      config,
+      logger,
+      sequelizeInstance,
+    );
+    this.userWalletsRepository = new SequelizeUserWalletsRepository(
+      config,
+      logger,
+      sequelizeInstance,
+    );
+    this.userWalletTopupsRepository = new SequelizeUserWalletTopupsRepository(
+      config,
+      logger,
+      sequelizeInstance,
+    );
+    this.userWalletTransactionsRepository = new SequelizeUserWalletTransactionsRepository(
+      config,
+      logger,
+      sequelizeInstance,
+    );
   }
 }

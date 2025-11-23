@@ -17,6 +17,8 @@ import {
   OCPP1_6_CallAction,
   OCPPVersion,
 } from '@citrineos/base';
+import { v4 as uuidv4 } from 'uuid';
+import { Connector, SessionStatus } from '@citrineos/data';
 
 export class EVDriverOcpp16Api
   extends AbstractModuleApi<EVDriverModule>
@@ -43,16 +45,57 @@ export class EVDriverOcpp16Api
     callbackUrl?: string,
     tenantId: number = DEFAULT_TENANT_ID,
   ): Promise<IMessageConfirmation[]> {
-    const results = identifier.map((id) =>
-      this._module.sendCall(
+    const results = identifier.map(async (id) => {
+      const correlationId = uuidv4();
+      const confirmation = await this._module.sendCall(
         id,
         tenantId,
         OCPPVersion.OCPP1_6,
         OCPP1_6_CallAction.RemoteStartTransaction,
         request,
         callbackUrl,
-      ),
-    );
+        correlationId,
+      );
+
+      // Update UserChargingSessions with remoteStartRequestId or error
+      if (confirmation.success) {
+        // Find the session first to get its id
+        const session =
+          await this._module.userChargingSessionsRepository.findChargingSessionByIdTokenAndConnectorId(
+            request.idTag,
+            request.connectorId!,
+          );
+
+        if (session) {
+          await session.update({
+            remoteStartRequestId: correlationId,
+            status: SessionStatus.REMOTE_START_REQUESTED,
+          });
+
+          // Update Connector's activeSessionId
+          await Connector.update(
+            { activeSessionId: session.id },
+            {
+              where: {
+                stationId: id,
+                connectorId: request.connectorId,
+              },
+            },
+          );
+        }
+      } else {
+        await this._module.userChargingSessionsRepository.updateChargingSessionByIdTokenAndConnectorId(
+          request.idTag,
+          request.connectorId!,
+          {
+            remoteStartRequestError: confirmation.payload as string,
+            status: SessionStatus.FAILED,
+          },
+        );
+      }
+
+      return confirmation;
+    });
     return Promise.all(results);
   }
 
@@ -66,16 +109,39 @@ export class EVDriverOcpp16Api
     callbackUrl?: string,
     tenantId: number = DEFAULT_TENANT_ID,
   ): Promise<IMessageConfirmation[]> {
-    const results = identifier.map((id) =>
-      this._module.sendCall(
+    const results = identifier.map(async (id) => {
+      const correlationId = uuidv4();
+      const confirmation = await this._module.sendCall(
         id,
         tenantId,
         OCPPVersion.OCPP1_6,
         OCPP1_6_CallAction.RemoteStopTransaction,
         request,
         callbackUrl,
-      ),
-    );
+        correlationId,
+      );
+
+      // Update UserChargingSessions with remoteStopRequestId or error
+      if (confirmation.success) {
+        await this._module.userChargingSessionsRepository.updateChargingSessionByTransactionId(
+          request.transactionId,
+          {
+            remoteStopRequestId: correlationId,
+            status: SessionStatus.REMOTE_STOP_REQUESTED,
+          },
+        );
+      } else {
+        await this._module.userChargingSessionsRepository.updateChargingSessionByTransactionId(
+          request.transactionId,
+          {
+            remoteStopRequestError: confirmation.payload as string,
+            status: SessionStatus.FAILED,
+          },
+        );
+      }
+
+      return confirmation;
+    });
     return Promise.all(results);
   }
 

@@ -58,6 +58,14 @@ import { IdTokenAdditionalInfo } from './model/Authorization/IdTokenAdditionalIn
 import { SetNetworkProfile, StatusNotification } from './model/Location';
 import { LatestStatusNotification } from './model/Location/LatestStatusNotification';
 import { StartTransaction, StopTransaction } from './model/TransactionEvent';
+import {
+  User,
+  UserChargingSessions,
+  UserPaymentTokens,
+  UserWallets,
+  UserWalletTopups,
+  UserWalletTransactions,
+} from './model/User';
 
 export class DefaultSequelizeInstance {
   /**
@@ -180,6 +188,12 @@ export class DefaultSequelizeInstance {
         SendLocalList,
         SendLocalListAuthorization,
         Tenant,
+        User,
+        UserChargingSessions,
+        UserPaymentTokens,
+        UserWallets,
+        UserWalletTopups,
+        UserWalletTransactions,
       ],
       logging: (_sql: string, _timing?: number) => {},
     });

@@ -67,6 +67,28 @@ export { Reservation } from './model/Reservation';
 export { ChargingStationSecurityInfo } from './model/ChargingStationSecurityInfo';
 export { ChangeConfiguration } from './model/ChangeConfiguration';
 export { Tenant } from './model/Tenant';
+export {
+  User,
+  UserChargingSessions,
+  UserPaymentTokens,
+  UserWallets,
+  UserWalletTopups,
+  UserWalletTransactions,
+  ChargingMode,
+  SessionPaymentStatus,
+  PaymentMethod,
+  CurrencyCode,
+  TopupStatus,
+  PayableStatus,
+  PaymentType,
+  PaymentSource,
+  PaymentStatusCode,
+  TransactionType,
+  TransactionStatus,
+  ReferenceType,
+  SessionStatus,
+  StopReason,
+} from './model/User';
 
 // Sequelize Repositories
 export { SequelizeRepository } from './repository/Base';
@@ -90,6 +112,12 @@ export { SequelizeChargingStationSecurityInfoRepository } from './repository/Cha
 export { SequelizeChargingStationSequenceRepository } from './repository/ChargingStationSequence';
 export { SequelizeChangeConfigurationRepository } from './repository/ChangeConfiguration';
 export { SequelizeTenantRepository } from './repository/Tenant';
+export { SequelizeUserRepository } from './repository/User';
+export { SequelizeUserChargingSessionsRepository } from './repository/UserChargingSessions';
+export { SequelizeUserPaymentTokensRepository } from './repository/UserPaymentTokens';
+export { SequelizeUserWalletsRepository } from './repository/UserWallets';
+export { SequelizeUserWalletTopupsRepository } from './repository/UserWalletTopups';
+export { SequelizeUserWalletTransactionsRepository } from './repository/UserWalletTransactions';
 
 // Sequelize Utilities
 export { DefaultSequelizeInstance } from './util';

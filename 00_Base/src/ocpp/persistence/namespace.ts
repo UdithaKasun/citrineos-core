@@ -21,6 +21,7 @@ export enum Namespace {
   ReserveNowRequest = 'Reservation',
   StatusNotificationRequest = 'StatusNotification',
   TransactionType = 'Transaction',
+  UserChargingSessions = 'UserChargingSessions',
   Websocket = 'Websocket',
 }
 

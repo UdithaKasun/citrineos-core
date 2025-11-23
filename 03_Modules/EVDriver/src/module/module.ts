@@ -38,6 +38,8 @@ import {
   Tariff,
   VariableAttribute,
   IOCPPMessageRepository,
+  SequelizeUserChargingSessionsRepository,
+  SessionStatus,
 } from '@citrineos/data';
 import {
   CertificateAuthorityService,
@@ -69,6 +71,7 @@ export class EVDriverModule extends AbstractModule {
   protected _chargingProfileRepository: IChargingProfileRepository;
   protected _reservationRepository: IReservationRepository;
   protected _ocppMessageRepository: IOCPPMessageRepository;
+  protected _userChargingSessionsRepository: SequelizeUserChargingSessionsRepository;
 
   private _certificateAuthorityService: CertificateAuthorityService;
   private _localAuthListService: LocalAuthListService;
@@ -146,6 +149,7 @@ export class EVDriverModule extends AbstractModule {
     chargingProfileRepository?: IChargingProfileRepository,
     reservationRepository?: IReservationRepository,
     ocppMessageRepository?: IOCPPMessageRepository,
+    userChargingSessionsRepository?: SequelizeUserChargingSessionsRepository,
     certificateAuthorityService?: CertificateAuthorityService,
     authorizers?: IAuthorizer[],
     idGenerator?: IdGenerator,
@@ -179,6 +183,9 @@ export class EVDriverModule extends AbstractModule {
       reservationRepository || new sequelize.SequelizeReservationRepository(config, logger);
     this._ocppMessageRepository =
       ocppMessageRepository || new sequelize.SequelizeOCPPMessageRepository(config, logger);
+    this._userChargingSessionsRepository =
+      userChargingSessionsRepository ||
+      new sequelize.SequelizeUserChargingSessionsRepository(config, logger);
 
     this._certificateAuthorityService =
       certificateAuthorityService || new CertificateAuthorityService(config, logger);
@@ -225,6 +232,10 @@ export class EVDriverModule extends AbstractModule {
 
   get localAuthListService(): LocalAuthListService {
     return this._localAuthListService;
+  }
+
+  get userChargingSessionsRepository(): SequelizeUserChargingSessionsRepository {
+    return this._userChargingSessionsRepository;
   }
 
   /**
@@ -729,6 +740,26 @@ export class EVDriverModule extends AbstractModule {
   ): Promise<void> {
     this._logger.debug('OCPP 16 Authorize received: ', message, props);
     const request: OCPP1_6.AuthorizeRequest = message.payload;
+    const stationId = message.context.stationId;
+    const correlationId = message.context.correlationId;
+
+    // Find active session and set authorizationRequestId
+    const session =
+      await this.userChargingSessionsRepository.findActiveChargingSessionByIdTagAndStation(
+        request.idTag,
+        stationId,
+      );
+
+    if (session) {
+      await session.update({
+        authorizationRequestId: correlationId,
+        status: SessionStatus.AUTHORIZATION_PENDING,
+      });
+      this._logger.debug(
+        'Set authorizationRequestId and status to AUTHORIZATION_PENDING for session:',
+        session.id,
+      );
+    }
 
     // Default response: Invalid
     const response: OCPP1_6.AuthorizeResponse = {
@@ -748,6 +779,12 @@ export class EVDriverModule extends AbstractModule {
         this._logger.error(`No authorization found for idToken: ${request.idTag}`);
         //below line is just to make it more explicit. Default status is already invalid.
         response.idTagInfo.status = OCPP1_6.AuthorizeResponseStatus.Invalid;
+        if (session) {
+          await this.userChargingSessionsRepository.updateChargingSessionByAuthorizationRequestId(
+            correlationId,
+            { status: SessionStatus.AUTHORIZATION_INVALID },
+          );
+        }
         await this.sendCallResultWithMessage(message, response);
         this._logger.debug('Authorize response sent:', response);
         return;
@@ -757,6 +794,12 @@ export class EVDriverModule extends AbstractModule {
       if (authorizations.length > 1) {
         this._logger.error(`Too many authorizations found for idToken: ${request.idTag}`);
         response.idTagInfo.status = OCPP1_6.AuthorizeResponseStatus.Invalid;
+        if (session) {
+          await this.userChargingSessionsRepository.updateChargingSessionByAuthorizationRequestId(
+            correlationId,
+            { status: SessionStatus.AUTHORIZATION_INVALID },
+          );
+        }
         await this.sendCallResultWithMessage(message, response);
         this._logger.debug('Authorize response sent:', response);
         return;
@@ -783,6 +826,35 @@ export class EVDriverModule extends AbstractModule {
       // response remains "Invalid" by default
     }
 
+    // Update session status based on authorization response
+    if (session) {
+      let sessionStatus: SessionStatus;
+      switch (response.idTagInfo.status) {
+        case OCPP1_6.AuthorizeResponseStatus.Accepted:
+          sessionStatus = SessionStatus.AUTHORIZATION_ACCEPTED;
+          break;
+        case OCPP1_6.AuthorizeResponseStatus.Blocked:
+          sessionStatus = SessionStatus.AUTHORIZATION_BLOCKED;
+          break;
+        case OCPP1_6.AuthorizeResponseStatus.Expired:
+          sessionStatus = SessionStatus.AUTHORIZATION_EXPIRED;
+          break;
+        case OCPP1_6.AuthorizeResponseStatus.Invalid:
+          sessionStatus = SessionStatus.AUTHORIZATION_INVALID;
+          break;
+        case OCPP1_6.AuthorizeResponseStatus.ConcurrentTx:
+          sessionStatus = SessionStatus.AUTHORIZATION_CONCURRENT_TX;
+          break;
+        default:
+          sessionStatus = SessionStatus.AUTHORIZATION_INVALID;
+      }
+      await this.userChargingSessionsRepository.updateChargingSessionByAuthorizationRequestId(
+        correlationId,
+        { status: sessionStatus },
+      );
+      this._logger.debug('Updated session status to:', sessionStatus);
+    }
+
     await this.sendCallResultWithMessage(message, response).then((messageConfirmation) => {
       this._logger.debug('Authorize response sent:', messageConfirmation);
     });
@@ -795,5 +867,65 @@ export class EVDriverModule extends AbstractModule {
     props?: HandlerProperties,
   ): Promise<void> {
     this._logger.debug('RemoteStartTransactionResponse received:', message, props);
+
+    const correlationId = message.context.correlationId;
+    const status = message.payload.status;
+
+    if (status === OCPP1_6.RemoteStartTransactionResponseStatus.Accepted) {
+      await this.userChargingSessionsRepository.updateChargingSessionByRemoteStartRequestId(
+        correlationId,
+        { status: SessionStatus.REMOTE_START_ACCEPTED },
+      );
+      this._logger.debug(
+        'Updated UserChargingSession status to REMOTE_START_ACCEPTED for correlationId:',
+        correlationId,
+      );
+    } else if (status === OCPP1_6.RemoteStartTransactionResponseStatus.Rejected) {
+      await this.userChargingSessionsRepository.updateChargingSessionByRemoteStartRequestId(
+        correlationId,
+        {
+          remoteStartRequestError: 'Rejected by charging station',
+          status: SessionStatus.REMOTE_START_REJECTED,
+        },
+      );
+      this._logger.debug(
+        'Updated UserChargingSession status to REMOTE_START_REJECTED for correlationId:',
+        correlationId,
+      );
+    }
+  }
+
+  @AsHandler(OCPPVersion.OCPP1_6, OCPP1_6_CallAction.RemoteStopTransaction)
+  protected async _handleRemoteStopTransaction(
+    message: IMessage<OCPP1_6.RemoteStopTransactionResponse>,
+    props?: HandlerProperties,
+  ): Promise<void> {
+    this._logger.debug('RemoteStopTransactionResponse received:', message, props);
+
+    const correlationId = message.context.correlationId;
+    const status = message.payload.status;
+
+    if (status === OCPP1_6.RemoteStopTransactionResponseStatus.Accepted) {
+      await this.userChargingSessionsRepository.updateChargingSessionByRemoteStopRequestId(
+        correlationId,
+        { status: SessionStatus.REMOTE_STOP_ACCEPTED },
+      );
+      this._logger.debug(
+        'Updated UserChargingSession status to REMOTE_STOP_ACCEPTED for correlationId:',
+        correlationId,
+      );
+    } else if (status === OCPP1_6.RemoteStopTransactionResponseStatus.Rejected) {
+      await this.userChargingSessionsRepository.updateChargingSessionByRemoteStopRequestId(
+        correlationId,
+        {
+          remoteStopRequestError: 'Rejected by charging station',
+          status: SessionStatus.REMOTE_STOP_REJECTED,
+        },
+      );
+      this._logger.debug(
+        'Updated UserChargingSession status to REMOTE_STOP_REJECTED for correlationId:',
+        correlationId,
+      );
+    }
   }
 }

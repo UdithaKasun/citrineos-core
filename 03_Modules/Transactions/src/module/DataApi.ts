@@ -13,6 +13,7 @@ import {
   Transaction,
   TransactionEventQuerySchema,
   TransactionEventQuerystring,
+  UserChargingSessions,
 } from '@citrineos/data';
 import { ILogObj, Logger } from 'tslog';
 import { ITransactionsModuleApi } from './interface';
@@ -24,10 +25,26 @@ import {
   OCPP2_0_1_Namespace,
   OCPP1_6_Namespace,
   Namespace,
+  QuerySchema,
 } from '@citrineos/base';
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { UpsertTariffRequest } from './model/tariffs';
 import { plainToInstance } from 'class-transformer';
+
+export interface UserChargingSessionByIdQuerystring {
+  id: string;
+}
+
+export const UserChargingSessionByIdQuerySchema = QuerySchema(
+  'UserChargingSessionByIdQuerySchema',
+  [
+    {
+      key: 'id',
+      type: 'string',
+      required: true,
+    },
+  ],
+);
 
 /**
  * Server API for the transaction module.
@@ -89,6 +106,17 @@ export class TransactionsDataApi
         (deletedCount: { toString: () => string }) =>
           deletedCount.toString() + ' rows successfully deleted from ' + OCPP2_0_1_Namespace.Tariff,
       );
+  }
+
+  @AsDataEndpoint(
+    Namespace.UserChargingSessions,
+    HttpMethod.Get,
+    UserChargingSessionByIdQuerySchema,
+  )
+  async getUserChargingSessionById(
+    request: FastifyRequest<{ Querystring: UserChargingSessionByIdQuerystring }>,
+  ): Promise<UserChargingSessions | null> {
+    return UserChargingSessions.findByPk(request.query.id);
   }
 
   /**

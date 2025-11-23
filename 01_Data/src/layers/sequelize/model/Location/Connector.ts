@@ -6,6 +6,7 @@ import { OCPP1_6, OCPP1_6_Namespace } from '@citrineos/base';
 import { BelongsTo, Column, DataType, ForeignKey, Table } from 'sequelize-typescript';
 import { ChargingStation } from './ChargingStation';
 import { BaseModelWithTenant } from '../BaseModelWithTenant';
+import { UserChargingSessions } from '../User/UserChargingSessions';
 
 @Table
 export class Connector extends BaseModelWithTenant {
@@ -35,10 +36,11 @@ export class Connector extends BaseModelWithTenant {
   @Column({
     type: DataType.DATE,
     get() {
-      return this.getDataValue('timestamp').toISOString();
+      const value = this.getDataValue('timestamp');
+      return value ? value.toISOString() : null;
     },
   })
-  declare timestamp: string;
+  declare timestamp: string | null;
 
   @Column(DataType.STRING)
   declare info?: string | null;
@@ -67,6 +69,16 @@ export class Connector extends BaseModelWithTenant {
   @Column(DataType.TEXT)
   declare description?: string | null;
 
+  @Column(DataType.DECIMAL(10, 2))
+  declare costPerKwh?: number | null;
+
+  @ForeignKey(() => UserChargingSessions)
+  @Column(DataType.UUID)
+  declare activeSessionId?: string | null;
+
   @BelongsTo(() => ChargingStation)
   declare chargingStation?: ChargingStation;
+
+  @BelongsTo(() => UserChargingSessions)
+  declare activeSession?: UserChargingSessions;
 }

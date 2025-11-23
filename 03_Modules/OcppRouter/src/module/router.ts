@@ -39,7 +39,17 @@ import {
 } from '@citrineos/base';
 import { v4 as uuidv4 } from 'uuid';
 import { ILogObj, Logger } from 'tslog';
-import { ILocationRepository, ISubscriptionRepository, sequelize } from '@citrineos/data';
+import {
+  ILocationRepository,
+  ISubscriptionRepository,
+  sequelize,
+  SequelizeUserChargingSessionsRepository,
+  SessionStatus,
+  UserChargingSessions,
+  Connector,
+  StopReason,
+} from '@citrineos/data';
+import { Op } from 'sequelize';
 import { WebhookDispatcher } from './webhook.dispatcher';
 import {
   createIdentifier,
@@ -62,6 +72,8 @@ export class MessageRouterImpl extends AbstractMessageRouter implements IMessage
   protected _networkHook: (identifier: string, message: string) => Promise<void>;
   protected _locationRepository: ILocationRepository;
   public subscriptionRepository: ISubscriptionRepository;
+  protected _userChargingSessionsRepository: SequelizeUserChargingSessionsRepository;
+  private _communicationLostTimeouts: Map<string, NodeJS.Timeout> = new Map();
 
   /**
    * Constructor for the class.
@@ -103,6 +115,10 @@ export class MessageRouterImpl extends AbstractMessageRouter implements IMessage
       locationRepository || new sequelize.SequelizeLocationRepository(config, logger);
     this.subscriptionRepository =
       subscriptionRepository || new sequelize.SequelizeSubscriptionRepository(config, this._logger);
+    this._userChargingSessionsRepository = new SequelizeUserChargingSessionsRepository(
+      config,
+      this._logger,
+    );
     this._handler.initConnection();
   }
 
@@ -112,6 +128,9 @@ export class MessageRouterImpl extends AbstractMessageRouter implements IMessage
     stationId: string,
     protocol: OCPPVersion,
   ): Promise<boolean> {
+    // Cancel communication lost timeout if station reconnects
+    await this._handleReconnection(stationId);
+
     const dispatcherRegistration = this._webhookDispatcher.register(tenantId, stationId);
 
     const connectionIdentifier = createIdentifier(tenantId, stationId);
@@ -159,10 +178,155 @@ export class MessageRouterImpl extends AbstractMessageRouter implements IMessage
       null,
     );
 
+    // Handle communication lost for active charging sessions
+    await this._handleCommunicationLost(stationId);
+
     const connectionIdentifier = createIdentifier(tenantId, stationId);
     // TODO: ensure that all queue implementations in 02_Util only unsubscribe 1 queue per call
     // ...which will require refactoring this method to unsubscribe request and response queues separately
     return await this._handler.unsubscribe(connectionIdentifier);
+  }
+
+  /**
+   * Handle reconnection - cancel timeout and restore sessions
+   */
+  private async _handleReconnection(stationId: string): Promise<void> {
+    // Cancel any pending timeout
+    const timeout = this._communicationLostTimeouts.get(stationId);
+    if (timeout) {
+      clearTimeout(timeout);
+      this._communicationLostTimeouts.delete(stationId);
+
+      // Restore sessions from COMMUNICATION_LOST_RETRYING back to CHARGING
+      try {
+        const retryingSessions = await UserChargingSessions.findAll({
+          where: {
+            stationId,
+            status: SessionStatus.COMMUNICATION_LOST_RETRYING,
+          },
+        });
+
+        if (retryingSessions.length > 0) {
+          this._logger.info(
+            `Station ${stationId} reconnected. Restoring ${retryingSessions.length} session(s) to CHARGING`,
+          );
+
+          for (const session of retryingSessions) {
+            await session.update({
+              status: SessionStatus.CONNECTOR_CHARGING,
+            });
+          }
+        }
+      } catch (error) {
+        this._logger.error(
+          `Failed to restore sessions on reconnection for station ${stationId}`,
+          error,
+        );
+      }
+    }
+  }
+
+  /**
+   * Handle communication lost for active sessions on a station
+   */
+  private async _handleCommunicationLost(stationId: string): Promise<void> {
+    try {
+      // Find connectors with active sessions for this station
+      const connectorsWithActiveSessions = await Connector.findAll({
+        where: {
+          stationId,
+          activeSessionId: { [Op.ne]: null },
+        },
+      });
+
+      if (connectorsWithActiveSessions.length === 0) {
+        return;
+      }
+
+      // Get the active session IDs
+      const activeSessionIds = connectorsWithActiveSessions
+        .map((c) => c.activeSessionId)
+        .filter((id): id is string => id !== null);
+
+      // Find and update these sessions
+      const activeSessions = await UserChargingSessions.findAll({
+        where: {
+          id: activeSessionIds,
+          status: [
+            SessionStatus.CHARGING,
+            SessionStatus.CONNECTOR_CHARGING,
+            SessionStatus.START_TRANSACTION_ACCEPTED,
+          ],
+        },
+      });
+
+      if (activeSessions.length === 0) {
+        return;
+      }
+
+      this._logger.info(
+        `Communication lost for station ${stationId}. Updating ${activeSessions.length} active session(s) to COMMUNICATION_LOST_RETRYING`,
+      );
+
+      // Update sessions to COMMUNICATION_LOST_RETRYING
+      for (const session of activeSessions) {
+        await session.update({
+          status: SessionStatus.COMMUNICATION_LOST_RETRYING,
+        });
+      }
+
+      // Set timeout to transition to COMMUNICATION_LOST_ENDED after 5 minutes
+      const timeoutMs = 5 * 60 * 1000; // 5 minutes
+      const timeout = setTimeout(async () => {
+        await this._handleCommunicationLostTimeout(stationId);
+      }, timeoutMs);
+
+      // Store timeout reference so it can be cancelled if station reconnects
+      this._communicationLostTimeouts.set(stationId, timeout);
+    } catch (error) {
+      this._logger.error(`Failed to handle communication lost for station ${stationId}`, error);
+    }
+  }
+
+  /**
+   * Handle timeout after communication lost - transition to COMMUNICATION_LOST_ENDED
+   */
+  private async _handleCommunicationLostTimeout(stationId: string): Promise<void> {
+    try {
+      // Remove timeout reference
+      this._communicationLostTimeouts.delete(stationId);
+
+      // Find sessions still in COMMUNICATION_LOST_RETRYING state
+      const retryingSessions = await UserChargingSessions.findAll({
+        where: {
+          stationId,
+          status: SessionStatus.COMMUNICATION_LOST_RETRYING,
+        },
+      });
+
+      if (retryingSessions.length === 0) {
+        return;
+      }
+
+      this._logger.info(
+        `Communication lost timeout for station ${stationId}. Ending ${retryingSessions.length} session(s)`,
+      );
+
+      // Update sessions to STOPPED with PowerLoss reason
+      for (const session of retryingSessions) {
+        await session.update({
+          status: SessionStatus.STOPPED,
+          isActive: false,
+          finishedAt: new Date(),
+          stopReason: StopReason.PowerLoss,
+        });
+      }
+    } catch (error) {
+      this._logger.error(
+        `Failed to handle communication lost timeout for station ${stationId}`,
+        error,
+      );
+    }
   }
 
   async onMessage(

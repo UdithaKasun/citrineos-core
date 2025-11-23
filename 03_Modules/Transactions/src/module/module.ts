@@ -37,11 +37,18 @@ import {
   ITransactionEventRepository,
   MeterValue,
   sequelize,
+  Connector,
   SequelizeOCPPMessageRepository,
   SequelizeRepository,
+  SequelizeUserChargingSessionsRepository,
+  SessionStatus,
   StartTransaction,
   Transaction,
+  UserChargingSessions,
   VariableAttribute,
+  ChargingMode,
+  UserWalletTransactions,
+  UserWallets,
 } from '@citrineos/data';
 import {
   IAuthorizer,
@@ -49,6 +56,7 @@ import {
   RabbitMqSender,
   SignedMeterValuesUtil,
 } from '@citrineos/util';
+import { v4 as uuidv4 } from 'uuid';
 import { ILogObj, Logger } from 'tslog';
 import { TransactionService } from './TransactionService';
 import { StatusNotificationService } from './StatusNotificationService';
@@ -70,6 +78,7 @@ export class TransactionsModule extends AbstractModule {
   protected _tariffRepository: ITariffRepository;
   protected _reservationRepository: IReservationRepository;
   protected _ocppMessageRepository: IOCPPMessageRepository;
+  protected _userChargingSessionsRepository: SequelizeUserChargingSessionsRepository;
 
   protected _transactionService: TransactionService;
   protected _statusNotificationService: StatusNotificationService;
@@ -196,6 +205,10 @@ export class TransactionsModule extends AbstractModule {
       reservationRepository || new sequelize.SequelizeReservationRepository(config, logger);
     this._ocppMessageRepository =
       ocppMessageRepository || new SequelizeOCPPMessageRepository(config, this._logger);
+    this._userChargingSessionsRepository = new SequelizeUserChargingSessionsRepository(
+      config,
+      this._logger,
+    );
 
     this._authorizers = authorizers || [];
 
@@ -515,11 +528,147 @@ export class TransactionsModule extends AbstractModule {
   ): Promise<void> {
     this._logger.debug('StatusNotification request received:', message, props);
 
+    const stationId = message.context.stationId;
+    const connectorId = message.payload.connectorId;
+    const connectorStatus = message.payload.status;
+    const errorCode = message.payload.errorCode;
+
     await this._statusNotificationService.processOcpp16StatusNotification(
       message.context.tenantId,
-      message.context.stationId,
+      stationId,
       message.payload,
     );
+
+    // Find connector to get activeSessionId
+    const connector = await Connector.findOne({
+      where: {
+        stationId,
+        connectorId,
+      },
+    });
+
+    // Update active UserChargingSession status using activeSessionId
+    const session = connector?.activeSessionId
+      ? await UserChargingSessions.findByPk(connector.activeSessionId)
+      : null;
+
+    if (session && session.status) {
+      let newStatus: SessionStatus | undefined;
+
+      // First check for errors
+      if (errorCode !== OCPP1_6.StatusNotificationRequestErrorCode.NoError) {
+        switch (errorCode) {
+          case OCPP1_6.StatusNotificationRequestErrorCode.ConnectorLockFailure:
+            newStatus = SessionStatus.ERROR_CONNECTOR_LOCK_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.EVCommunicationError:
+            newStatus = SessionStatus.ERROR_EV_COMMUNICATION;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.GroundFailure:
+            newStatus = SessionStatus.ERROR_GROUND_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.HighTemperature:
+            newStatus = SessionStatus.ERROR_HIGH_TEMPERATURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.InternalError:
+            newStatus = SessionStatus.ERROR_INTERNAL;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.LocalListConflict:
+            newStatus = SessionStatus.ERROR_LOCAL_LIST_CONFLICT;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.OtherError:
+            newStatus = SessionStatus.ERROR_OTHER;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.OverCurrentFailure:
+            newStatus = SessionStatus.ERROR_OVER_CURRENT_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.PowerMeterFailure:
+            newStatus = SessionStatus.ERROR_POWER_METER_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.PowerSwitchFailure:
+            newStatus = SessionStatus.ERROR_POWER_SWITCH_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.ReaderFailure:
+            newStatus = SessionStatus.ERROR_READER_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.ResetFailure:
+            newStatus = SessionStatus.ERROR_RESET_FAILURE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.UnderVoltage:
+            newStatus = SessionStatus.ERROR_UNDER_VOLTAGE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.OverVoltage:
+            newStatus = SessionStatus.ERROR_OVER_VOLTAGE;
+            break;
+          case OCPP1_6.StatusNotificationRequestErrorCode.WeakSignal:
+            newStatus = SessionStatus.ERROR_WEAK_SIGNAL;
+            break;
+        }
+      } else {
+        // Map connector status
+        switch (connectorStatus) {
+          case OCPP1_6.StatusNotificationRequestStatus.Available:
+            newStatus = SessionStatus.CONNECTOR_AVAILABLE;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.Preparing:
+            newStatus = SessionStatus.CONNECTOR_PREPARING;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.Charging:
+            newStatus = SessionStatus.CONNECTOR_CHARGING;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.SuspendedEVSE:
+            newStatus = SessionStatus.CONNECTOR_SUSPENDED_EVSE;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.SuspendedEV:
+            newStatus = SessionStatus.CONNECTOR_SUSPENDED_EV;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.Finishing:
+            newStatus = SessionStatus.CONNECTOR_FINISHING;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.Reserved:
+            newStatus = SessionStatus.CONNECTOR_RESERVED;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.Unavailable:
+            newStatus = SessionStatus.CONNECTOR_UNAVAILABLE;
+            break;
+          case OCPP1_6.StatusNotificationRequestStatus.Faulted:
+            newStatus = SessionStatus.CONNECTOR_FAULTED;
+            break;
+        }
+      }
+
+      if (newStatus) {
+        await session.update({ status: newStatus });
+        this._logger.debug(
+          'Updated UserChargingSession status to',
+          newStatus,
+          'for station:',
+          stationId,
+          'connector:',
+          connectorId,
+        );
+
+        // Clear activeSessionId and mark session as COMPLETED when connector becomes Available (unplug completed)
+        if (newStatus === SessionStatus.CONNECTOR_AVAILABLE) {
+          await session.update({ status: SessionStatus.COMPLETED });
+          await Connector.update(
+            { activeSessionId: null },
+            {
+              where: {
+                stationId,
+                connectorId,
+              },
+            },
+          );
+          this._logger.debug(
+            'Session marked as COMPLETED and cleared activeSessionId on connector',
+            connectorId,
+            'for station:',
+            stationId,
+          );
+        }
+      }
+    }
 
     // Create response
     const response: OCPP1_6.StatusNotificationResponse = {};
@@ -554,38 +703,100 @@ export class TransactionsModule extends AbstractModule {
             );
           }
         }
-        if (meterValueEntities.length > 0) {
-          await this._transactionEventRepository.updateTransactionByMeterValues(
-            tenantId,
-            meterValueEntities,
-            stationId,
-            transactionId,
-          );
 
-          // Calculate and store total cost for active transactions
-          if (this._sendCostUpdatedOnMeterValue) {
-            const transaction =
-              await this._transactionEventRepository.readTransactionByStationIdAndTransactionId(
-                tenantId,
-                stationId,
-                transactionId.toString(),
-              );
+        // Update UserChargingSession with latest meter values
+        if (transactionId) {
+          const session =
+            await this._userChargingSessionsRepository.findChargingSessionByTransactionId(
+              transactionId,
+            );
 
-            if (transaction && transaction.isActive && transaction.totalKwh) {
-              const totalCost = await this._costCalculator.calculateTotalCost(
-                tenantId,
-                stationId,
-                transaction.id,
-                transaction.totalKwh,
-              );
-              if (totalCost) {
-                await this._transactionEventRepository.updateTransactionTotalCostById(
-                  tenantId,
-                  totalCost,
-                  transaction.id,
-                );
+          if (session && meterValues.length > 0) {
+            const latestMeterValue = meterValues[meterValues.length - 1];
+            const updateData: Record<string, number | null> = {};
+
+            for (const sampledValue of latestMeterValue.sampledValue || []) {
+              const value = parseFloat(sampledValue.value);
+              if (isNaN(value)) continue;
+
+              switch (sampledValue.measurand) {
+                case 'Energy.Active.Import.Register':
+                  updateData.latestMeterValue = value;
+                  break;
+                case 'SoC':
+                  updateData.latestSoc = value;
+                  // Set initialSoc if not already set
+                  if (session.initialSoc === null || session.initialSoc === undefined) {
+                    updateData.initialSoc = value;
+                  }
+                  break;
+                case 'Power.Active.Import':
+                  // Convert W to kW if unit is W or not specified
+                  updateData.latestKW = sampledValue.unit === 'kW' ? value : value / 1000;
+                  break;
+                case 'Current.Import':
+                  updateData.latestAmpere = value;
+                  break;
+                case 'Voltage':
+                  updateData.latestVoltage = value;
+                  break;
               }
             }
+
+            // Calculate actualKWh if we have both initial and latest meter values
+            if (
+              updateData.latestMeterValue !== undefined &&
+              updateData.latestMeterValue !== null &&
+              session.initialMeterValue !== null &&
+              session.initialMeterValue !== undefined
+            ) {
+              // Convert Wh to kWh
+              updateData.actualKWh =
+                (updateData.latestMeterValue - session.initialMeterValue) / 1000;
+            }
+
+            // Calculate avgKW if we have actualKWh and startedAt
+            if (
+              updateData.actualKWh !== undefined &&
+              updateData.actualKWh !== null &&
+              session.startedAt !== null &&
+              session.startedAt !== undefined
+            ) {
+              const now = new Date();
+              const hoursElapsed =
+                (now.getTime() - new Date(session.startedAt).getTime()) / (1000 * 60 * 60);
+              if (hoursElapsed > 0) {
+                updateData.avgKW = updateData.actualKWh / hoursElapsed;
+              }
+            }
+
+            // Calculate actualCost based on costPerKwh from Connector
+            if (updateData.actualKWh !== undefined && updateData.actualKWh !== null) {
+              const connector = await Connector.findOne({
+                where: {
+                  stationId,
+                  connectorId,
+                },
+              });
+              if (connector && connector.costPerKwh) {
+                updateData.actualCost = updateData.actualKWh * connector.costPerKwh;
+              }
+            }
+
+            if (Object.keys(updateData).length > 0) {
+              await session.update(updateData);
+              this._logger.debug(
+                'Updated UserChargingSession with meter values for transactionId:',
+                transactionId,
+              );
+            }
+
+            // Send response first, then check targets
+            await this.sendCallResultWithMessage(message, {} as OCPP1_6.MeterValuesResponse);
+
+            // Check if session target has been exceeded and send RemoteStopTransaction
+            await this._checkSessionTargetAndStop(session, updateData, stationId, tenantId);
+            return;
           }
         }
       } catch (e) {
@@ -606,11 +817,55 @@ export class TransactionsModule extends AbstractModule {
     const stationId = message.context.stationId;
     const request = message.payload;
 
+    // Find Connector to get activeSessionId
+    const connector = await Connector.findOne({
+      where: {
+        stationId,
+        connectorId: request.connectorId,
+      },
+    });
+
+    // Find active UserChargingSession using activeSessionId
+    const session = connector?.activeSessionId
+      ? await UserChargingSessions.findByPk(connector.activeSessionId)
+      : null;
+
+    if (session) {
+      await session.update({
+        initialMeterValue: request.meterStart,
+        startedAt: new Date(request.timestamp),
+        status: SessionStatus.START_TRANSACTION_PENDING,
+      });
+      this._logger.debug('Updated UserChargingSession with initialMeterValue and startedAt');
+    }
+
     // Authorize
     const response = await this._transactionService.authorizeOcpp16IdToken(tenantId, request.idTag);
 
     // Send response to charger
     if (response.idTagInfo.status !== OCPP1_6.StartTransactionResponseStatus.Accepted) {
+      // Update session status based on rejection reason
+      if (session) {
+        let sessionStatus: SessionStatus;
+        switch (response.idTagInfo.status) {
+          case OCPP1_6.StartTransactionResponseStatus.Blocked:
+            sessionStatus = SessionStatus.START_TRANSACTION_BLOCKED;
+            break;
+          case OCPP1_6.StartTransactionResponseStatus.Expired:
+            sessionStatus = SessionStatus.START_TRANSACTION_EXPIRED;
+            break;
+          case OCPP1_6.StartTransactionResponseStatus.Invalid:
+            sessionStatus = SessionStatus.START_TRANSACTION_INVALID;
+            break;
+          case OCPP1_6.StartTransactionResponseStatus.ConcurrentTx:
+            sessionStatus = SessionStatus.START_TRANSACTION_CONCURRENT_TX;
+            break;
+          default:
+            sessionStatus = SessionStatus.START_TRANSACTION_INVALID;
+        }
+        await session.update({ status: sessionStatus });
+        this._logger.debug('Updated UserChargingSession status to:', sessionStatus);
+      }
       await this.sendCallResultWithMessage(message, response);
     } else {
       try {
@@ -622,11 +877,26 @@ export class TransactionsModule extends AbstractModule {
             stationId,
           );
         response.transactionId = parseInt(newTransaction.transactionId);
+
+        // Update session with transactionId and status
+        if (session) {
+          await session.update({
+            transactionId: response.transactionId,
+            status: SessionStatus.START_TRANSACTION_ACCEPTED,
+          });
+          this._logger.debug(
+            'Updated UserChargingSession with transactionId:',
+            response.transactionId,
+          );
+        }
       } catch (error) {
         this._logger.error(`Failed to create transaction for idTag ${request.idTag}`, error);
         response.idTagInfo = {
           status: OCPP1_6.StartTransactionResponseStatus.Invalid,
         };
+        if (session) {
+          await session.update({ status: SessionStatus.START_TRANSACTION_INVALID });
+        }
       }
       await this.sendCallResultWithMessage(message, response);
     }
@@ -737,19 +1007,215 @@ export class TransactionsModule extends AbstractModule {
     transaction.finishedAt = new Date(request.timestamp);
     await transaction.save();
 
-    // Calculate and store total cost
-    if (transaction.totalKwh) {
-      const totalCost = await this._costCalculator.calculateTotalCost(
-        tenantId,
-        stationId,
-        transaction.id,
-        transaction.totalKwh,
+    // Update UserChargingSession
+    const session = await this._userChargingSessionsRepository.findChargingSessionByTransactionId(
+      request.transactionId,
+    );
+    if (session) {
+      // Determine session status based on stop reason
+      const failedReasons = [
+        OCPP1_6.StopTransactionRequestReason.EmergencyStop,
+        OCPP1_6.StopTransactionRequestReason.PowerLoss,
+        OCPP1_6.StopTransactionRequestReason.HardReset,
+        OCPP1_6.StopTransactionRequestReason.Reboot,
+        OCPP1_6.StopTransactionRequestReason.DeAuthorized,
+      ];
+      const sessionStatus =
+        request.reason && failedReasons.includes(request.reason)
+          ? SessionStatus.FAILED
+          : SessionStatus.STOPPED;
+
+      const updateData: Record<string, unknown> = {
+        status: sessionStatus,
+        finishedAt: new Date(request.timestamp),
+        latestMeterValue: request.meterStop,
+        isActive: false,
+        stopReason: request.reason || null,
+      };
+
+      // Calculate final actualKWh
+      if (session.initialMeterValue !== null && session.initialMeterValue !== undefined) {
+        updateData.actualKWh = (request.meterStop - session.initialMeterValue) / 1000;
+      }
+
+      // Calculate final avgKW
+      if (
+        updateData.actualKWh !== undefined &&
+        session.startedAt !== null &&
+        session.startedAt !== undefined
+      ) {
+        const finishedAt = new Date(request.timestamp);
+        const hoursElapsed =
+          (finishedAt.getTime() - new Date(session.startedAt).getTime()) / (1000 * 60 * 60);
+        if (hoursElapsed > 0) {
+          updateData.avgKW = (updateData.actualKWh as number) / hoursElapsed;
+        }
+      }
+
+      // Calculate final actualCost based on costPerKwh from Connector
+      if (updateData.actualKWh !== undefined) {
+        const connector = await Connector.findOne({
+          where: {
+            stationId,
+            connectorId: session.connectorId,
+          },
+        });
+        if (connector && connector.costPerKwh) {
+          updateData.actualCost = (updateData.actualKWh as number) * connector.costPerKwh;
+        }
+      }
+
+      await session.update(updateData);
+
+      // Update wallet transaction and payment status if walletTransactionId exists
+      if (session.walletTransactionId && updateData.actualCost !== undefined) {
+        await this._updateWalletBalance(
+          session.walletTransactionId,
+          updateData.actualCost as number,
+          session,
+        );
+      }
+
+      this._logger.debug(
+        'Updated UserChargingSession status to STOPPED for transactionId:',
+        request.transactionId,
       );
-      if (totalCost) {
-        await this._transactionEventRepository.updateTransactionTotalCostById(
+    }
+  }
+
+  /**
+   * Update wallet transaction and session payment status based on actual charging cost
+   */
+  private async _updateWalletBalance(
+    walletTransactionId: string,
+    actualCost: number,
+    session: UserChargingSessions,
+  ): Promise<void> {
+    try {
+      // Find the wallet transaction
+      const walletTransaction = await UserWalletTransactions.findByPk(walletTransactionId);
+      if (!walletTransaction) {
+        this._logger.warn(`Wallet transaction ${walletTransactionId} not found`);
+        return;
+      }
+
+      // Calculate balanceAfter (minimum 0)
+      const balanceAfter = Math.max(0, Number(walletTransaction.balanceBefore) - actualCost);
+
+      // Update the wallet transaction with amount, balanceAfter, and status
+      await walletTransaction.update({
+        amount: actualCost,
+        balanceAfter,
+        status: 'COMPLETED',
+      });
+
+      // Update UserWallets balance
+      const wallet = await UserWallets.findByPk(walletTransaction.walletId);
+      if (wallet) {
+        await wallet.update({
+          balance: balanceAfter,
+        });
+      }
+
+      // Update session payment status to PAID
+      await session.update({
+        paymentStatus: 'PAID',
+      });
+
+      this._logger.debug(
+        `Updated wallet ${walletTransaction.walletId} balance to ${balanceAfter}, transaction ${walletTransactionId} with cost ${actualCost}`,
+      );
+    } catch (error) {
+      this._logger.error(
+        `Failed to update wallet balance for transaction ${walletTransactionId}`,
+        error,
+      );
+    }
+  }
+
+  /**
+   * Check if session target has been exceeded and send RemoteStopTransaction
+   */
+  private async _checkSessionTargetAndStop(
+    session: UserChargingSessions,
+    updateData: Record<string, number | null>,
+    stationId: string,
+    tenantId: number,
+  ): Promise<void> {
+    if (!session.mode || !session.target || !session.transactionId) {
+      return;
+    }
+
+    let shouldStop = false;
+    let stopReason = '';
+
+    switch (session.mode) {
+      case ChargingMode.BUDGET: {
+        const actualCost =
+          updateData.actualCost !== undefined ? updateData.actualCost : session.actualCost;
+        if (actualCost !== null && actualCost !== undefined && actualCost >= session.target) {
+          shouldStop = true;
+          stopReason = `Budget target exceeded: ${actualCost} >= ${session.target}`;
+        }
+        break;
+      }
+
+      case ChargingMode.ENERGY: {
+        const actualKWh =
+          updateData.actualKWh !== undefined ? updateData.actualKWh : session.actualKWh;
+        if (actualKWh !== null && actualKWh !== undefined && actualKWh >= session.target) {
+          shouldStop = true;
+          stopReason = `Energy target exceeded: ${actualKWh} kWh >= ${session.target} kWh`;
+        }
+        break;
+      }
+
+      case ChargingMode.TIME: {
+        if (session.startedAt) {
+          const now = new Date();
+          const elapsedMinutes =
+            (now.getTime() - new Date(session.startedAt).getTime()) / (1000 * 60);
+          if (elapsedMinutes >= session.target) {
+            shouldStop = true;
+            stopReason = `Time target exceeded: ${elapsedMinutes.toFixed(1)} min >= ${session.target} min`;
+          }
+        }
+        break;
+      }
+    }
+
+    if (shouldStop) {
+      this._logger.info(
+        `Session target exceeded for transactionId ${session.transactionId}. ${stopReason}. Sending RemoteStopTransaction.`,
+      );
+
+      try {
+        const correlationId = uuidv4();
+        const request: OCPP1_6.RemoteStopTransactionRequest = {
+          transactionId: session.transactionId,
+        };
+
+        await this.sendCall(
+          stationId,
           tenantId,
-          totalCost,
-          transaction.id,
+          OCPPVersion.OCPP1_6,
+          OCPP1_6_CallAction.RemoteStopTransaction,
+          request,
+          undefined,
+          correlationId,
+        );
+
+        // Update session status and remoteStopRequestId
+        await session.update({
+          status: SessionStatus.REMOTE_STOP_REQUESTED,
+          remoteStopRequestId: correlationId,
+        });
+
+        this._logger.debug(`RemoteStopTransaction sent for transactionId ${session.transactionId}`);
+      } catch (error) {
+        this._logger.error(
+          `Failed to send RemoteStopTransaction for transactionId ${session.transactionId}`,
+          error,
         );
       }
     }
