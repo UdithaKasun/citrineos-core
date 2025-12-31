@@ -4,5 +4,6 @@
 
 export { IAuthorizer } from './authorization';
 export * from './ApiAuthPlugin';
+export { ApiKeyAuthProvider } from './provider/ApiKeyAuthProvider';
 export { LocalBypassAuthProvider } from './provider/LocalByPassAuthProvider';
 export { OIDCAuthProvider } from './provider/OIDCAuthProvider';

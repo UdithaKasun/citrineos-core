@@ -38,23 +38,14 @@ export class BasicAuthenticationFilter extends AuthenticatorFilter {
   }
 
   private async _isPasswordValid(tenantId: number, username: string, password: string) {
-    return await this._deviceModelRepository
-      .readAllByQuerystring(tenantId, {
-        tenantId,
-        stationId: username,
-        component_name: 'SecurityCtrlr',
-        variable_name: 'BasicAuthPassword',
-        type: OCPP2_0_1.AttributeEnumType.Actual,
-      })
-      .then((r) => {
-        if (r && r[0]) {
-          const hashedPassword = r[0].value;
-          if (hashedPassword) {
-            return CryptoUtils.isPasswordMatch(hashedPassword, password);
-          }
-        }
-        this._logger.warn('Has no password', username);
-        return false;
-      });
+    const envPasswordHash = process.env.CITRINEOS_CHARGEPOINT_PASSWORD_HASH;
+
+    if (!envPasswordHash) {
+      this._logger.warn('CITRINEOS_CHARGEPOINT_PASSWORD_HASH environment variable not set');
+      return false;
+    }
+
+    // Use CryptoUtils to compare the provided password with the stored hash
+    return CryptoUtils.isPasswordMatch(envPasswordHash, password);
   }
 }

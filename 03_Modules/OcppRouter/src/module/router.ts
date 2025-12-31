@@ -315,7 +315,7 @@ export class MessageRouterImpl extends AbstractMessageRouter implements IMessage
       // Update sessions to STOPPED with PowerLoss reason
       for (const session of retryingSessions) {
         await session.update({
-          status: SessionStatus.STOPPED,
+          status: SessionStatus.FAILED,
           isActive: false,
           finishedAt: new Date(),
           stopReason: StopReason.PowerLoss,

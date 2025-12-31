@@ -85,15 +85,18 @@ const apiAuthPlugin: FastifyPluginAsync<{
 
   // Helper to check if a route is excluded from authentication
   function isExcludedRoute(url: string): boolean {
+    // Strip query parameters from URL for comparison
+    const path = url.split('?')[0];
+
     // Always exclude health check
-    if (url === '/health') {
+    if (path === '/health') {
       return true;
     }
     const isExcluded = !!options.excludedRoutes?.some(
-      (route) => url === route || url.startsWith(`${route}/`),
+      (route) => path === route || path.startsWith(`${route}/`),
     );
     if (isExcluded && options.debug) {
-      _logger.debug(`Skipping authentication for excluded route: ${url}`);
+      _logger.debug(`Skipping authentication for excluded route: ${path}`);
     }
     return isExcluded;
   }

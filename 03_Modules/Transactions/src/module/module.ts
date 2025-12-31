@@ -650,7 +650,7 @@ export class TransactionsModule extends AbstractModule {
 
         // Clear activeSessionId and mark session as COMPLETED when connector becomes Available (unplug completed)
         if (newStatus === SessionStatus.CONNECTOR_AVAILABLE) {
-          await session.update({ status: SessionStatus.COMPLETED });
+          await session.update({ status: SessionStatus.COMPLETED, isActive: false });
           await Connector.update(
             { activeSessionId: null },
             {
