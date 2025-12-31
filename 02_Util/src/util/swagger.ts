@@ -63,6 +63,16 @@ const registerSwaggerUi = (systemConfig: SystemConfig, server: FastifyInstance) 
         type: 'apiKey',
         in: 'header',
       },
+      apiKey: {
+        name: 'x-api-key',
+        type: 'apiKey',
+        in: 'header',
+      },
+      clientId: {
+        name: 'x-client-id',
+        type: 'apiKey',
+        in: 'header',
+      },
     },
     exposeRoute: true,
     uiConfig: {
@@ -159,8 +169,21 @@ const registerFastifySwagger = (systemConfig: SystemConfig, server: FastifyInsta
             type: 'http',
             scheme: 'bearer',
           },
+          apiKey: {
+            type: 'apiKey',
+            in: 'header',
+            name: 'x-api-key',
+            description: 'API Key for authentication',
+          },
+          clientId: {
+            type: 'apiKey',
+            in: 'header',
+            name: 'x-client-id',
+            description: 'Client ID for authentication',
+          },
         },
       },
+      security: [{ authorization: [] }, { apiKey: [], clientId: [] }],
     },
     transformObject: OcppTransformObject,
     refResolver: {
