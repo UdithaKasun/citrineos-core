@@ -200,7 +200,7 @@ export function createLocalConfig() {
           },
           {
             id: '2',
-            securityProfile: 0,
+            securityProfile: 1,
             allowUnknownChargingStations: true,
             pingInterval: 60,
             host: '0.0.0.0',

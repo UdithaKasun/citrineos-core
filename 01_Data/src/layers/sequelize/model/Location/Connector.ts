@@ -72,6 +72,12 @@ export class Connector extends BaseModelWithTenant {
   @Column(DataType.DECIMAL(10, 2))
   declare costPerKwh?: number | null;
 
+  @Column(DataType.DECIMAL(10, 2))
+  declare energyCostPerKwh?: number | null;
+
+  @Column(DataType.DECIMAL(10, 2))
+  declare sessionProfit?: number | null;
+
   @ForeignKey(() => UserChargingSessions)
   @Column(DataType.UUID)
   declare activeSessionId?: string | null;

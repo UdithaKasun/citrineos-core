@@ -780,6 +780,16 @@ export class TransactionsModule extends AbstractModule {
               });
               if (connector && connector.costPerKwh) {
                 updateData.actualCost = updateData.actualKWh * connector.costPerKwh;
+
+                // Calculate sessionProfit: actualCost - (energyCostPerKwh * actualKWh)
+                if (
+                  connector.energyCostPerKwh !== null &&
+                  connector.energyCostPerKwh !== undefined
+                ) {
+                  const sessionProfit =
+                    updateData.actualCost - connector.energyCostPerKwh * updateData.actualKWh;
+                  await connector.update({ sessionProfit });
+                }
               }
             }
 

@@ -19,7 +19,11 @@ export class BasicAuthenticationFilter extends AuthenticatorFilter {
   }
 
   protected shouldFilter(options: AuthenticationOptions): boolean {
-    return options.securityProfile === 1 || options.securityProfile === 2;
+    return (
+      options.securityProfile === 0 ||
+      options.securityProfile === 1 ||
+      options.securityProfile === 2
+    );
   }
 
   protected async filter(
